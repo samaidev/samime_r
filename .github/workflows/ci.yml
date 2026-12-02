@@ -1,0 +1,130 @@
+name: CI
+
+# 发布仓（安装脚本 + 打包模板）的常驻检查，对齐 samaidev/samoffice 的 ci.yml：
+#   * push main / PR 时验证脚本与工作流本身可解析、安装脚本语法正确
+#   * 安装脚本是用户唯一入口（curl | bash），改坏了不能等到发版才发现
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Validate installers
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Shell syntax (bash -n)
+        run: |
+          set -euo pipefail
+          for f in install.sh install_mac.sh; do
+            if [ ! -f "$f" ]; then
+              echo "::error title=缺少安装脚本::$f 不存在"
+              exit 1
+            fi
+            bash -n "$f"
+            echo "ok: $f"
+          done
+
+      - name: ShellCheck (error 级)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+          # 只卡 error：warning 级是历史遗留风格问题，不作为合并门禁
+          shellcheck -S error install.sh install_mac.sh
+          echo "shellcheck: ok"
+
+      - name: install_mac.sh 只允许在 macOS 上执行
+        run: |
+          set -euo pipefail
+          # 在 Linux 上应当立刻拒绝，而不是往下走（避免误装到服务器）
+          if bash install_mac.sh >/dev/null 2>&1; then
+            echo "::error title=平台守卫失效::install_mac.sh 在 Linux 上居然继续执行了"
+            exit 1
+          fi
+          echo "ok: install_mac.sh 正确拒绝非 macOS"
+
+      - name: Validate workflow YAML
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pyyaml
+          python - <<'PY'
+          import glob
+          import sys
+          import yaml
+
+          bad = 0
+          for f in sorted(glob.glob('.github/workflows/*.yml')):
+              try:
+                  yaml.safe_load(open(f, encoding='utf-8'))
+                  print('ok:', f)
+              except Exception as e:  # noqa: BLE001 - 就地把错误报给 CI
+                  bad = 1
+                  print(f'::error title=工作流 YAML 解析失败::{f}: {e}')
+          sys.exit(bad)
+          PY
+
+  installers:
+    name: Installer dry run (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-x64
+            os: ubuntu-22.04
+          # macos-14 已于 2026-11-02 退役；Intel 用 macos-15-intel
+          - name: macos-arm64
+            os: macos-15
+          - name: macos-x64
+            os: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 下载最新 release 安装包并真正跑一遍「下载 → 解压 → 安装」，
+      # 只验证解压/落盘/权限，不激活输入法（CI 无桌面会话）。
+      - name: Dry run Linux installer payload
+        if: matrix.name == 'ubuntu-x64'
+        run: |
+          set -euo pipefail
+          url="https://github.com/samaidev/samime_r/releases/latest/download/SamIME-linux-x64.tar.gz"
+          curl -fL --retry 3 -o /tmp/samime.tgz "$url"
+          tar -xzf /tmp/samime.tgz -C /tmp
+          test -f /tmp/samime/samime
+          test -f /tmp/samime/install.sh
+          bash -n /tmp/samime/install.sh
+          chmod 755 /tmp/samime/samime
+          /tmp/samime/samime -mode=demo </dev/null >/dev/null 2>&1 || true
+          echo "ok: linux payload"
+
+      - name: Dry run macOS installer payload
+        if: startsWith(matrix.name, 'macos')
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64)  tb="SamIME-mac-arm64.tar.gz" ;;
+            x86_64) tb="SamIME-mac-x64.tar.gz" ;;
+            *) echo "::error::未知架构 $(uname -m)"; exit 1 ;;
+          esac
+          url="https://github.com/samaidev/samime_r/releases/latest/download/$tb"
+          curl -fL --retry 3 -o /tmp/samime.tgz "$url"
+          tar -xzf /tmp/samime.tgz -C /tmp
+          test -f /tmp/samime/samime
+          test -d /tmp/samime/SamimeInputMethod.app
+          test -f /tmp/samime/SamimeInputMethod.app/Contents/Info.plist
+          plutil -lint /tmp/samime/SamimeInputMethod.app/Contents/Info.plist
+          file /tmp/samime/samime
+          echo "ok: mac payload"

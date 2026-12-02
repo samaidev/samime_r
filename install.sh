@@ -21,7 +21,7 @@ fail() { echo -e "[SamIME][错误] $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || fail "请用 root 运行：curl -fsSL <url>/install.sh | sudo bash"
 
 ARCH="$(uname -m)"
-[ "$ARCH" = "x86_64" ] || fail "仅支持 x86_64，当前架构: $ARCH（arm64 请从源码编译 samime）"
+[ "$ARCH" = "x86_64" ] || fail "当前架构: $ARCH；预编译包只有 linux-x64，arm64/loongarch 请从源码编译（见 README）"
 
 if command -v curl >/dev/null 2>&1; then
   FETCH="curl -fsSL --retry 3 -o"
@@ -57,7 +57,11 @@ install -m 644 "$TMP/samime/install.sh" "$DEST/install.sh" 2>/dev/null || cp -f 
 
 # ---------- 4. 调用 IBus 安装脚本（预编译二进制模式） ----------
 log "执行 IBus 安装与注册 ..."
-BIN="$DEST/samime" bash "$DEST/install.sh" --no-build </dev/null || true
+if ! BIN="$DEST/samime" bash "$DEST/install.sh" --no-build </dev/null; then
+  # 旧版是 `|| true`：注册步骤小问题（如无桌面会话）也当成功，用户看不到失败原因。
+  log "[警告] IBus 注册步骤返回非零：文件已装好，但输入源可能没注册上。"
+  log "        可在你的用户终端手动执行：ibus restart && sleep 18 && ibus engine samime"
+fi
 # 注：install.sh 自带 root 检查 / 旧进程清理 / IBus 组件写入 / 输入源注册 / 引擎激活。
 
 log "完成。引擎与安装脚本位于 $DEST/"

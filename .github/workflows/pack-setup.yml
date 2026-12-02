@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '源 release tag（如 v2.0.4）'
-        required: true
-        default: 'v3.4.20'
+        description: '源 release tag（如 v3.4.21）；留空则自动取最新 release'
+        required: false
+        default: ''
       src_repo:
         description: '源仓 owner/name（默认本仓）'
         required: false
@@ -36,8 +36,13 @@ jobs:
         run: |
           $src = "${{ github.event.inputs.src_repo }}"
           if (-not $src) { $src = "$env:GITHUB_REPOSITORY" }
-          $tag = "${{ github.event.inputs.tag }}"
           $env:GH_TOKEN = $env:SRC_TOKEN
+          $tag = "${{ github.event.inputs.tag }}"
+          # 留空时取最新 release：避免默认 tag 过期（曾经默认写死 v3.4.20 而实际已发到 v3.4.21）
+          if (-not $tag) {
+            $tag = gh release view --repo $src --json tagName --jq .tagName
+          }
+          if (-not $tag) { throw "无法解析源 release tag" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           gh release download "$tag" --dir dist --repo $src --pattern "SamIME-windows-x64.zip"
           Get-ChildItem dist | Select-Object Name, Length
