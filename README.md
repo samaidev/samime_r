@@ -58,7 +58,27 @@ Samime 是 SamAI Group 开发的免费中文拼音输入法，采用 Go 语言�
 - 便携版：在 Releases 页面下载 `SamIME-windows-x64.zip` 解压，右键以管理员身份运行 `install.bat`
 - 卸载：Windows「设置 → 应用」中卸载，或运行安装目录下 `uninstall.exe`
 
+### macOS（Apple Silicon / Intel）
+
+**一行安装（推荐，无需 sudo）**
+
+```bash
+curl -fsSL https://github.com/samaidev/samime_r/releases/latest/download/install_mac.sh | bash
+```
+
+脚本会按 CPU 架构下载 `SamIME-mac-arm64.tar.gz` / `SamIME-mac-x64.tar.gz`，把引擎装到 `~/.samime/bin`（LaunchAgent 开机自启 + 菜单栏图标），把 IMK 输入法装到 `~/Library/Input Methods`，并去掉 Gatekeeper 隔离标记（包为 ad-hoc 签名、未公证）。
+
+- 最后一步系统限制无法纯命令行完成：**系统设置 → 键盘 → 输入法 → + → 选 SamIME**（列表里还没出现就先注销重登一次）
+- 升级：重跑同一条命令；卸载：`bash install_mac.sh uninstall`
+- 手动安装：在 Releases 页下载对应 `SamIME-mac-*.tar.gz`，解压后到源仓执行 `bash deploy/install_mac.sh`（源码构建 + IMK bundle，需 go 与 Xcode CLT）
+
 ### Linux / Ubuntu（x64）
+
+**一行安装（推荐）**
+
+```bash
+curl -fsSL https://github.com/samaidev/samime_r/releases/latest/download/install.sh | sudo bash
+```
 
 **方式一（推荐）：Releases 页面下载安装**
 
@@ -77,8 +97,10 @@ ibus restart && sleep 18 && ibus engine samime
 
 **方式二：源码编译安装（需 Go）**
 
+本仓只放安装脚本与发布产物，源码在 [samaidev/samime](https://github.com/samaidev/samime)：
+
 ```bash
-sudo ./install.sh
+git clone --depth 1 https://github.com/samaidev/samime.git /tmp/samime && sudo bash /tmp/samime/install.sh
 ```
 
 - 切换输入法：**Super + Space**
