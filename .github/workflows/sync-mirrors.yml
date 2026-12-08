@@ -66,9 +66,13 @@ jobs:
           curl -fsSL --retry 3 -o "$FNAME" "$URL"
           echo "ver=$VER"     >> "$GITHUB_OUTPUT"
           echo "fname=$FNAME" >> "$GITHUB_OUTPUT"
+          # [fix 2026-12-08] FNAME/VER 必须 export 给 python heredoc（KeyError 崩过整链）
+          export FNAME VER
+
           python3 - <<'PY'
           import hashlib, os
-          fname, ver = os.environ['FNAME'], os.environ['VER']
+          import sys
+          fname, ver = sys.argv[1], sys.argv[2]
           h = hashlib.sha256()
           with open(fname, 'rb') as f:
               for chunk in iter(lambda: f.read(1 << 20), b''):
