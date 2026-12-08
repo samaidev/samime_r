@@ -1,4 +1,4 @@
-vwindows-x64-setup
+v3.4.39
 SamIME-windows-x64-setup.exe
 42653086
 4f89e4c23c5685a28c38bd3df98a89184daa425f8a68b556f17bc930ce68ec3e
