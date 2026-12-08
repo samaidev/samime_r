@@ -42,7 +42,21 @@ jobs:
             echo "::notice::no installer asset found, skip"
             exit 0
           fi
-          URL="$(jq -r '[.assets[] | select(.name | test("^SamIME-.*\\.exe$")) | .browser_download_url][0]' rel.json)"
+          # [fix 2026-12-08] release 事件可能早于资产上传完成（发布链先建 release
+          # 再传资产），轮询等待安装包资产就绪后再同步，避免竞态 skip-fail。
+          URL=""
+          for i in 1 2 3 4 5 6 7 8; do
+            URL="$(jq -r '[.assets[] | select(.name | test("^SamIME-.*\\.exe$")) | .browser_download_url][0]' rel.json)"
+            if [ -n "$URL" ] && [ "$URL" != "null" ]; then break; fi
+            echo "::notice::asset not ready (attempt $i), retry in 30s..."
+            sleep 30
+            if [ "${{ github.event_name }}" = "release" ]; then
+              gh api "repos/${{ github.repository }}/releases/tags/${{ github.event.release.tag_name }}" > rel.json
+            else
+              gh api "repos/${{ github.repository }}/releases?per_page=100" \
+                --jq '[.[] | select(any(.assets[]; .name | test("^SamIME-.*\\.exe$")))][0]' > rel.json
+            fi
+          done
           if [ -z "$URL" ] || [ "$URL" = "null" ]; then
             echo "::notice::no installer asset in release, skip"
             exit 0
