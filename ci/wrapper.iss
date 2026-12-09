@@ -19,6 +19,10 @@
 #ifndef OutputBaseFilename
 #define OutputBaseFilename "setup-{#MyAppVersion}"
 #endif
+; [ico] 载荷里带了产品自己的 .ico 时才传 /DIcoName=xxx.ico（可缺省）：
+; 快捷方式 + 卸载项图标都用它。此前不传 → 快捷方式回落 exe 图标，
+; 而 Go 产物多半没链图标资源，桌面就显示成通用白框（SamIME 踩坑）。
+; 没传时不定义 IcoName，下面用 #ifdef 分支保持旧行为。
 
 [Setup]
 AppId={#AppId}
@@ -34,7 +38,11 @@ OutputBaseFilename={#OutputBaseFilename}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+#ifdef IcoName
+UninstallDisplayIcon={app}\{#IcoName}
+#else
 UninstallDisplayIcon={app}\{#ExeName}
+#endif
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 SetupLogging=yes
@@ -54,10 +62,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
+#ifdef IcoName
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#ExeName}"; IconFilename: "{app}\{#IcoName}"; IconIndex: 0
+Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#ExeName}"; IconFilename: "{app}\{#IcoName}"; IconIndex: 0; Tasks: desktopicon
+#else
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#ExeName}"
 Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
+#endif
 
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
