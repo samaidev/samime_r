@@ -86,3 +86,16 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+function InitializeSetup(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  { 安装前先结束正在运行的同名程序：否则覆盖 exe 时 Inno 会报
+    "DeleteFile failed; code 5"，静默安装直接以 exit 5 失败。 }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#ExeName}', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(800);
+  Result := True;
+end;
