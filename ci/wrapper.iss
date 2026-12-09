@@ -16,6 +16,10 @@
 #ifndef MyAppVersion
 #define MyAppVersion "0.0.0"
 #endif
+; 可选：安装完成后执行 {app} 里的脚本（例如 samime 的 install.ps1 做 TSF 注册）
+#ifndef PostInstallArgs
+#define PostInstallArgs "-SkipBuild"
+#endif
 #ifndef OutputBaseFilename
 #define OutputBaseFilename "setup-{#MyAppVersion}"
 #endif
@@ -76,6 +80,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#ExeName}"; Tasks: desktop
 
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+#ifdef PostInstallScript
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\{#PostInstallScript}"" {#PostInstallArgs}"; Flags: runhidden waituntilterminated; StatusMsg: "{#MyAppName}: registering components..."
+#endif
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
