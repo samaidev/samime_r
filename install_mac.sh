@@ -92,10 +92,42 @@ ax_granted() {
     # TCC 是系统保护的库：没给「完全磁盘访问」时读不到，读不到就当未授权（给引导，不误判成功）
     local db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
     [ -f "$db" ] || return 1
-    local v=""
     command -v sqlite3 >/dev/null 2>&1 || return 1
+    local v=""
     v="$(sqlite3 "$db" "select auth_value from access where client='dev.samime' and service='kTCCServiceAccessibility' limit 1" 2>/dev/null || true)"
-    [ "$v" = "2" ]
+    [ "$v" = "2" ] || return 1
+
+    # 光看 auth_value 不够：macOS 的授权是绑在「签名 requirement」上的。
+    # 老包是 ad-hoc 签名（requirement = cdhash），换成证书签名后旧记录匹配不上，
+    # 现象就是「系统设置里勾着、脚本说已就绪，可就是打不出字」。
+    # 所以把 TCC 里存的 requirement 和新 app 的 designated requirement 再比一遍。
+    local app_req tcc_req
+    app_req="$(codesign -d -r- "$HOOK_APP" 2>/dev/null | sed -n 's/^designated => //p')"
+    [ -n "$app_req" ] || return 0
+    tcc_req="$(python3 - "$db" <<'PY_REQ' 2>/dev/null || true
+import os, sqlite3, subprocess, sys, tempfile
+db = sys.argv[1]
+try:
+    row = sqlite3.connect(db).execute(
+        "select csreq from access where client='dev.samime' and service='kTCCServiceAccessibility' limit 1").fetchone()
+except Exception:
+    sys.exit(1)
+if not row or not row[0]:
+    sys.exit(1)
+p = tempfile.mktemp()
+try:
+    open(p, 'wb').write(row[0])
+    r = subprocess.run(['/usr/bin/csreq', '-r', p, '-t'], capture_output=True, text=True)
+    print((r.stdout or '').replace('designated => ', '').strip())
+finally:
+    try:
+        os.unlink(p)
+    except OSError:
+        pass
+PY_REQ
+)"
+    [ -n "$tcc_req" ] || return 0
+    [ "$app_req" = "$tcc_req" ]
 }
 
 if [ -d "$TMP/samime/Samime.app" ]; then
