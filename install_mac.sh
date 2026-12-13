@@ -27,6 +27,10 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 IMK_DIR="$HOME/Library/Input Methods"
 IMK_APP="$IMK_DIR/SamimeInputMethod.app"
 LOG="$SAMIME_HOME/service.log"
+HOOK_APP="$HOME/Applications/Samime.app"
+HOOK_LABEL="dev.samime.hook"
+HOOK_PLIST="$HOME/Library/LaunchAgents/$HOOK_LABEL.plist"
+HOOK_LOG="$SAMIME_HOME/hook.log"
 DEST_BIN="$BIN_DIR/samime"
 
 blue() { printf '\033[1;34m[SamIME] %s\033[0m\n' "$*"; }
@@ -45,8 +49,10 @@ stop_agent() {
 uninstall() {
     blue "[卸载] 停止 LaunchAgent ..."
     stop_agent
-    rm -f "$PLIST"
-    rm -rf "$IMK_APP"
+    launchctl bootout "gui/$(id -u)/$HOOK_LABEL" 2>/dev/null || true
+    pkill -x Samime 2>/dev/null || true
+    rm -f "$PLIST" "$HOOK_PLIST"
+    rm -rf "$IMK_APP" "$HOOK_APP"
     rm -rf "$SAMIME_HOME"
     killall -u "$(whoami)" cfprefsd 2>/dev/null || true
     blue "✓ 已卸载（系统设置里若还显示 SamIME，注销重登一次即消失）"
@@ -64,22 +70,80 @@ command -v curl >/dev/null 2>&1 || fail "缺少 curl（macOS 自带；若被删�
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/samime-install.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
-blue "[1/5] 下载 $TARBALL ..."
+blue "[1/6] 下载 $TARBALL ..."
 curl -fL --retry 3 -o "$TMP/$TARBALL" "$BASE_URL/$TARBALL" \
     || fail "下载失败：$BASE_URL/$TARBALL"
 [ -s "$TMP/$TARBALL" ] || fail "下载的文件为空"
 
-blue "[2/5] 解压 ..."
+blue "[2/6] 解压 ..."
 tar -xzf "$TMP/$TARBALL" -C "$TMP" || fail "解压失败（文件损坏？）"
 [ -f "$TMP/samime/samime" ] || fail "压缩包内容异常：缺少 samime 引擎"
 
-blue "[3/5] 安装引擎到 $DEST_BIN ..."
+blue "[3/6] 安装引擎到 $DEST_BIN ..."
 mkdir -p "$BIN_DIR"
 stop_agent
 install -m 755 "$TMP/samime/samime" "$DEST_BIN"
 xattr -dr com.apple.quarantine "$DEST_BIN" 2>/dev/null || true
 
-blue "[4/5] 安装 IMK 输入法 bundle ..."
+blue "[4/6] 安装输入前端（辅助功能事件拦截）..."
+
+ax_granted() {
+    # TCC 是系统保护的库：没给「完全磁盘访问」时读不到，读不到就当未授权（给引导，不误判成功）
+    local db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+    [ -f "$db" ] || return 1
+    local v=""
+    command -v sqlite3 >/dev/null 2>&1 || return 1
+    v="$(sqlite3 "$db" "select auth_value from access where client='dev.samime' and service='kTCCServiceAccessibility' limit 1" 2>/dev/null || true)"
+    [ "$v" = "2" ]
+}
+
+if [ -d "$TMP/samime/Samime.app" ]; then
+    mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
+    # 停旧前端：running 的二进制被覆盖会拿到旧映射，且新版要重新走 LaunchAgent
+    launchctl bootout "gui/$(id -u)/$HOOK_LABEL" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)/dev.samime.watch" 2>/dev/null || true   # 老版本的手工兜底循环
+    pkill -x Samime 2>/dev/null || true
+    sleep 1
+    rm -rf "$HOOK_APP"
+    cp -R "$TMP/samime/Samime.app" "$HOOK_APP"
+    chmod 755 "$HOOK_APP/Contents/MacOS/Samime"
+    xattr -dr com.apple.quarantine "$HOOK_APP" 2>/dev/null || true
+
+    cat > "$HOOK_PLIST" <<HOOK_PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$HOOK_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$HOOK_APP/Contents/MacOS/Samime</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>StandardOutPath</key>
+    <string>$HOOK_LOG</string>
+    <key>StandardErrorPath</key>
+    <string>$HOOK_LOG</string>
+</dict>
+</plist>
+HOOK_PLIST_EOF
+
+    launchctl bootstrap "gui/$(id -u)" "$HOOK_PLIST" 2>/dev/null \
+        || launchctl load -w "$HOOK_PLIST" 2>/dev/null \
+        || warn "前端 LaunchAgent 注册失败，可手动运行：$HOOK_APP/Contents/MacOS/Samime &"
+else
+    warn "包内没有 Samime.app（旧版本包），本次只能装 IMK 路径"
+fi
+
+blue "[5/6] 安装 IMK 输入法 bundle ..."
 if [ -d "$TMP/samime/SamimeInputMethod.app" ]; then
     mkdir -p "$IMK_DIR"
     rm -rf "$IMK_APP"
@@ -87,10 +151,10 @@ if [ -d "$TMP/samime/SamimeInputMethod.app" ]; then
     # 未公证的 bundle 首次运行会被 Gatekeeper 拦，去掉隔离标记
     xattr -dr com.apple.quarantine "$IMK_APP" 2>/dev/null || true
 else
-    warn "[4/5] 包内没有 SamimeInputMethod.app，跳过输入法 bundle（仅引擎）"
+    warn "[5/6] 包内没有 SamimeInputMethod.app，跳过输入法 bundle（仅引擎）"
 fi
 
-blue "[5/5] 注册 LaunchAgent（开机自启 + 常驻 + 菜单栏图标）..."
+blue "[6/6] 注册 LaunchAgent（开机自启 + 常驻 + 菜单栏图标）..."
 mkdir -p "$HOME/Library/LaunchAgents" "$SAMIME_HOME"
 cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -123,14 +187,39 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null \
 # 让「系统设置 → 键盘 → 输入法」看到新装的 bundle
 killall -u "$(whoami)" cfprefsd 2>/dev/null || true
 
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$HOOK_APP/Contents/Info.plist" 2>/dev/null || echo unknown)"
+
+if ax_granted; then
+    AX_OK=1
+else
+    AX_OK=0
+fi
+
 cat <<TIP
 
-✓ 安装完成
+✓ 安装完成（SamIME $VERSION）
+  - 前端：$HOOK_APP（日志 $HOOK_LOG，LaunchAgent $HOOK_LABEL 开机自启 + 崩溃自动重拉）
   - 引擎：$DEST_BIN（日志 $LOG）
-  - 输入法：$IMK_APP
-  - 菜单栏出现 SamIME 图标即正常（点它可开关自启 / 退出）
-  - 最后一步系统限制无法纯命令行完成：系统设置 → 键盘 → 输入法 → +
-    → 选 "SamIME" 添加。若列表里还没有它：注销并重新登录一次再添加。
-  - 之后在菜单栏输入法菜单切到 SamIME 即可打中文。
-  - 升级：重跑同一条命令；卸载：bash install_mac.sh uninstall
+  - IMK 备用 bundle：$IMK_APP（无开发者证书时系统输入源里加不进去，仅备用）
+
 TIP
+
+if [ "$AX_OK" = "1" ]; then
+    cat <<TIP2
+  ✓ 辅助功能授权已就绪，直接打字即可（Shift 单击切中英）。
+TIP2
+else
+    cat <<TIP3
+  ⚠ 还差最后一步（macOS 系统保护，脚本无法代勾）：
+    系统设置 → 隐私与安全性 → 辅助功能 → 勾选 "Samime"
+    （窗口已为你打开；找不到条目就点左下的 +，选 $HOOK_APP）
+    不勾这一步，程序会装着但拦不到键盘事件，等于打不出字。
+TIP3
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
+fi
+
+cat <<TIP4
+
+  - 升级：重跑同一条命令（会先停旧进程再装，不用手动退出）
+  - 卸载：bash install_mac.sh uninstall
+TIP4
