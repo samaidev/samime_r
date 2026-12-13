@@ -52,6 +52,7 @@ uninstall() {
     launchctl bootout "gui/$(id -u)/$HOOK_LABEL" 2>/dev/null || true
     pkill -x Samime 2>/dev/null || true
     rm -f "$PLIST" "$HOOK_PLIST"
+    rm -f "$HOME/Library/LaunchAgents/dev.samime.watch.plist" "$HOME/Library/LaunchAgents/dev.samime.plist"
     rm -rf "$IMK_APP" "$HOOK_APP"
     rm -rf "$SAMIME_HOME"
     killall -u "$(whoami)" cfprefsd 2>/dev/null || true
@@ -101,7 +102,12 @@ if [ -d "$TMP/samime/Samime.app" ]; then
     mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
     # 停旧前端：running 的二进制被覆盖会拿到旧映射，且新版要重新走 LaunchAgent
     launchctl bootout "gui/$(id -u)/$HOOK_LABEL" 2>/dev/null || true
-    launchctl bootout "gui/$(id -u)/dev.samime.watch" 2>/dev/null || true   # 老版本的手工兜底循环
+    # 老版本自启（dev.samime.watch 手工兜底循环 / dev.samime 直接 exec）：
+    # 只 bootout 不删文件的话，下次重启 launchd 会重新加载它们，
+    # 和新 hook 抢同一个前端进程（两套保活互相打架，还可能拉起旧二进制）
+    launchctl bootout "gui/$(id -u)/dev.samime.watch" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)/dev.samime" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/dev.samime.watch.plist" "$HOME/Library/LaunchAgents/dev.samime.plist"
     pkill -x Samime 2>/dev/null || true
     sleep 1
     rm -rf "$HOOK_APP"
