@@ -54,6 +54,13 @@ uninstall() {
     rm -f "$PLIST" "$HOOK_PLIST"
     rm -f "$HOME/Library/LaunchAgents/dev.samime.watch.plist" "$HOME/Library/LaunchAgents/dev.samime.plist"
     rm -rf "$IMK_APP" "$HOOK_APP"
+    # 历史系统级/Applications 副本也一起清，否则注销后启动台还挂着旧白纸图标
+    for p in "/Applications/SamimeInputMethod.app" "/Library/Input Methods/SamimeInputMethod.app"; do
+        [ -e "$p" ] || continue
+        if [ -w "$(dirname "$p")" ]; then rm -rf "$p"
+        elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then sudo rm -rf "$p"
+        else warn "残留 $p 需要手动清理：sudo rm -rf \"$p\""; fi
+    done
     rm -rf "$SAMIME_HOME"
     killall -u "$(whoami)" cfprefsd 2>/dev/null || true
     blue "✓ 已卸载（系统设置里若还显示 SamIME，注销重登一次即消失）"
@@ -188,9 +195,51 @@ if [ -d "$TMP/samime/SamimeInputMethod.app" ]; then
     cp -R "$TMP/samime/SamimeInputMethod.app" "$IMK_APP"
     # 未公证的 bundle 首次运行会被 Gatekeeper 拦，去掉隔离标记
     xattr -dr com.apple.quarantine "$IMK_APP" 2>/dev/null || true
+    # [icon] 3.4.62 及更早的包只把 icon.icns 塞进 Resources，Info.plist 里没有
+    # CFBundleIconFile —— Finder/启动台拿不到图标，就是一个白纸方块。
+    # 包里带图标就在这里补上键（并按新 plist 重签，ad-hoc 即可）。
+    IMK_PLIST="$IMK_APP/Contents/Info.plist"
+    if [ -f "$IMK_APP/Contents/Resources/icon.icns" ] && [ -f "$IMK_PLIST" ]; then
+        /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$IMK_PLIST" >/dev/null 2>&1 \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string icon.icns" "$IMK_PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile icon.icns" "$IMK_PLIST" 2>/dev/null \
+            || warn "[icon] 写入 CFBundleIconFile 失败（bundle 仍是白纸图标）"
+        codesign --force --deep --sign - "$IMK_APP" >/dev/null 2>&1 || true
+    fi
 else
     warn "[5/6] 包内没有 SamimeInputMethod.app，跳过输入法 bundle（仅引擎）"
 fi
+
+# 同一台机器上留下多份 Samime 是本脚本历史版本 + 系统级安装叠加的结果：
+#   /Applications/SamimeInputMethod.app          （早期 PCGuy 塞进 /Applications 的）
+#   /Library/Input Methods/SamimeInputMethod.app （早期 sudo 系统级安装）
+# 它们版本停在旧号、图标也是白纸，启动台里就出现好几个「Samime」。
+# 只保留本次装的（$IMK_APP），其余清掉；没有 root 权限时给出可复制的一行命令。
+cleanup_stale_bundles() {
+    for p in "$HOME/Applications/SamimeInputMethod.app" \
+             "/Applications/SamimeInputMethod.app" \
+             "/Library/Input Methods/SamimeInputMethod.app"; do
+        [ -e "$p" ] || continue
+        [ "$p" = "$IMK_APP" ] && continue
+        v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$p/Contents/Info.plist" 2>/dev/null || echo '?')"
+        if [ -w "$(dirname "$p")" ]; then
+            rm -rf "$p" && blue "  清理重复输入法 bundle：$p（旧版本 $v）"
+        elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo rm -rf "$p" && blue "  清理重复输入法 bundle：$p（旧版本 $v）"
+        else
+            warn "  发现重复输入法 bundle：$p（旧版本 $v）；清掉请执行：sudo rm -rf \"$p\""
+        fi
+    done
+}
+cleanup_stale_bundles
+
+# 让 Finder/启动台立刻按新 bundle 重算图标（否则可能还缓存着白纸）
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+for a in "$HOOK_APP" "$IMK_APP"; do
+    [ -d "$a" ] || continue
+    touch "$a"
+    [ -x "$LSREG" ] && "$LSREG" -f "$a" >/dev/null 2>&1 || true
+done
 
 blue "[6/6] 注册 LaunchAgent（开机自启 + 常驻 + 菜单栏图标）..."
 mkdir -p "$HOME/Library/LaunchAgents" "$SAMIME_HOME"
